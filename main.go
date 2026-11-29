@@ -108,6 +108,7 @@ func main() {
 	coord.initLink()
 	coord.initAutoSync()
 	coord.initThumbs()
+	coord.icons = newDriveIcons(appDir)
 
 	// Build tray (sets up the system tray menu).
 	t := tray.New(a, coord)
@@ -123,6 +124,8 @@ func main() {
 		if connID == phoneDriveID {
 			coord.syncThumbs()
 		}
+		conn, _ := coord.store.Get(connID)
+		coord.icons.update(connID, conn, s.State)
 		coord.tray.Rebuild()
 		coord.mainWin.Refresh()
 	}
@@ -149,6 +152,7 @@ func main() {
 		coord.link.Stop()
 	}
 	sv.UnmountAll()
+	coord.icons.clearAll()
 }
 
 // openLogFile tries to create a log file next to the executable, falling back
@@ -189,6 +193,7 @@ type coordinator struct {
 
 	autosync    *autosync.Manager
 	thumbs      *thumbs.Prewarmer
+	icons       *driveIcons
 	link        *link.Server
 	linkRunning atomic.Bool
 }
@@ -317,6 +322,7 @@ func (c *coordinator) UpdateConnection(conn *store.Connection, password string) 
 			return err
 		}
 	}
+	c.refreshIcon(conn.ID)
 	return nil
 }
 

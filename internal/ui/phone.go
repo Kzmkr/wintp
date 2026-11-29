@@ -9,6 +9,7 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
@@ -32,6 +33,10 @@ type PhoneController interface {
 	UnmountPhoneDrive()
 	ForgetPhoneDrive() error
 	SetPhoneThumbs(on bool) error
+	PhoneDriveIcon() IconChoice
+	SetPhoneDriveIcon(IconChoice) error
+	// ImportIcon keeps a copy of a user-picked icon image and returns it.
+	ImportIcon(path string) (string, error)
 	OpenRules() []link.OpenRule
 	SetOpenRules([]link.OpenRule) error
 	PCShares() []link.Share
@@ -113,12 +118,13 @@ type phonePanel struct {
 	ctrl     PhoneController
 	onChange func() // called after link state or device list changes
 
-	content fyne.CanvasObject
-	toggle  *toggleSwitch
-	pairBtn *widget.Button
-	qrBox   *fyne.Container
-	status  *widget.Label
-	devices *fyne.Container
+	content      fyne.CanvasObject
+	toggle       *toggleSwitch
+	pairBtn      *widget.Button
+	qrBox        *fyne.Container
+	status       *widget.Label
+	devices      *fyne.Container
+	shownDevices string // device list currently shown; see Refresh
 
 	// phone drive card
 	driveStatus *widget.Label
@@ -127,6 +133,8 @@ type phonePanel struct {
 	driveBtn    *widget.Button
 	driveForget *widget.Button
 	driveThumbs *toggleSwitch
+	driveIcon   *iconPicker
+	iconField   fyne.CanvasObject
 	thumbStatus *widget.Label
 	driveBusy   bool
 	driveSeeded bool
@@ -170,6 +178,13 @@ func newPhonePanel(ctrl PhoneController, win fyne.Window) *phonePanel {
 	p.driveForget = widget.NewButtonWithIcon("Remove drive", theme.DeleteIcon(), p.onDriveForget)
 	p.driveStatus.SizeName = theme.SizeNameCaptionText
 	p.driveThumbs = newToggleSwitch(false, p.onThumbsToggle)
+	p.driveIcon = newIconPicker(phoneAutoIcon, ctrl.ImportIcon, func() fyne.Window { return win })
+	p.driveIcon.OnChanged = func(c IconChoice) {
+		if err := ctrl.SetPhoneDriveIcon(c); err != nil {
+			dialog.ShowError(err, win)
+		}
+	}
+	p.iconField = field("Drive icon", p.driveIcon.root)
 	p.thumbStatus = widget.NewLabel("")
 	p.thumbStatus.SizeName = theme.SizeNameCaptionText
 	p.thumbStatus.Importance = widget.LowImportance
@@ -185,6 +200,8 @@ func newPhonePanel(ctrl PhoneController, win fyne.Window) *phonePanel {
 				"Builds File Explorer thumbnails for the phone's photos and videos in the background, newest first, so folders open instantly. Each file is downloaded once.",
 				p.driveThumbs),
 			unpadded(p.thumbStatus)),
+		divider(),
+		p.iconField,
 		divider(),
 		container.NewHBox(p.driveBtn, p.driveForget),
 	)
@@ -275,6 +292,7 @@ func (p *phonePanel) refreshDrive() {
 			p.driveLetter.SetSelected(letters[len(letters)-1])
 		}
 		p.driveAuto.SetChecked(info.AutoMount)
+		p.driveIcon.Set(p.ctrl.PhoneDriveIcon())
 		p.driveSeeded = true
 	}
 
@@ -313,6 +331,11 @@ func (p *phonePanel) refreshDrive() {
 		p.driveForget.Hide()
 	}
 	p.refreshThumbs(info)
+	if info.Exists {
+		p.iconField.Show()
+	} else {
+		p.iconField.Hide()
+	}
 }
 
 func (p *phonePanel) onThumbsToggle(on bool) {
@@ -427,8 +450,18 @@ func (p *phonePanel) Refresh() {
 		p.status.SetText("Turn on Phone link to pair a phone.")
 	}
 
+	devs := p.ctrl.PhoneDevices()
+	sig := "-"
+	for _, d := range devs {
+		sig += d.ID + "|" + d.Name + "|" + d.AddedAt.String() + "\n"
+	}
+	if sig == p.shownDevices {
+		return // unchanged: don't relayout the page under the user's scroll
+	}
+	p.shownDevices = sig
+
 	p.devices.Objects = nil
-	for _, d := range p.ctrl.PhoneDevices() {
+	for _, d := range devs {
 		d := d
 		remove := widget.NewButtonWithIcon("Remove", theme.DeleteIcon(), func() {
 			_ = p.ctrl.RemovePhoneDevice(d.ID)

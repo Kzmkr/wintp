@@ -14,6 +14,13 @@ const (
 	ConfigKeyPassEnv = "_passenv"
 	ConfigKeyOAuth   = "_oauth"
 	ConfigKeyThumbs  = "_thumbs" // phone drive: "false" turns off thumbnail pre-loading
+
+	// Drive icon in File Explorer. _icon is a glyph name, "file" (use
+	// _iconFile) or "off"; empty means automatic. _iconColor is "#rrggbb",
+	// empty for automatic.
+	ConfigKeyIcon      = "_icon"
+	ConfigKeyIconColor = "_iconColor"
+	ConfigKeyIconFile  = "_iconFile"
 )
 
 // Connection stores everything needed to create and mount an rclone remote.

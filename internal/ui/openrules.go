@@ -12,6 +12,7 @@ import (
 	"fyne.io/fyne/v2/widget"
 
 	"wintp/internal/link"
+	"wintp/internal/nativedlg"
 )
 
 const defaultVideoExts = "mp4, mkv, avi, mov, webm, wmv, flv, m4v, mpg, ts"
@@ -43,15 +44,13 @@ func openRulesCard(ctrl PhoneController, win fyne.Window) fyne.CanvasObject {
 		for _, row := range rows {
 			row := row
 			browse := widget.NewButtonWithIcon("", theme.FolderOpenIcon(), func() {
-				d := dialog.NewFileOpen(func(rc fyne.URIReadCloser, err error) {
-					if err != nil || rc == nil {
-						return
-					}
-					row.program.SetText(filepath.FromSlash(rc.URI().Path()))
-					_ = rc.Close()
-				}, win)
-				d.SetFilter(exeFilter{})
-				d.Show()
+				start := row.program.Text
+				if strings.TrimSpace(start) == "" {
+					start = os.Getenv("ProgramFiles")
+				}
+				pickFile(win, "Choose the program", start, programFilters, func(path string) {
+					row.program.SetText(path)
+				})
 			})
 			remove := widget.NewButtonWithIcon("", theme.DeleteIcon(), func() {
 				for i, r := range rows {
@@ -130,10 +129,8 @@ func openRulesCard(ctrl PhoneController, win fyne.Window) fyne.CanvasObject {
 	)
 }
 
-// exeFilter shows programs and shortcuts in the file picker.
-type exeFilter struct{}
-
-func (exeFilter) Matches(u fyne.URI) bool {
-	e := strings.ToLower(u.Extension())
-	return e == ".exe" || e == ".bat" || e == ".cmd"
+// programFilters limits the program picker to things Windows can run.
+var programFilters = []nativedlg.Filter{
+	{Name: "Programs", Pattern: "*.exe;*.bat;*.cmd"},
+	{Name: "All files", Pattern: "*.*"},
 }

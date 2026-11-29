@@ -3,6 +3,8 @@ package ui
 import (
 	"hash/fnv"
 	"image/color"
+	"math"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
@@ -96,6 +98,111 @@ func inset(t, b, l, r float32, obj fyne.CanvasObject) *fyne.Container {
 func unpadded(obj fyne.CanvasObject) fyne.CanvasObject {
 	p := -theme.Size(theme.SizeNameInnerPadding)
 	return inset(p/2, p/2, p, p, obj)
+}
+
+// ---------------------------------------------------------------------------
+// scrollPage: a vertical scroll whose mouse wheel always moves the page.
+//
+// Fyne hands a wheel event to the last scrollable object under the pointer,
+// and every text entry contains its own (horizontal) scroller that swallows
+// the event, so the page "sticks" whenever the pointer is over an input.
+// wheelRelay sits on top of the page, is only Scrollable (taps, hover,
+// drags and focus still reach the widgets below), and forwards the wheel to
+// the page with Explorer-like step size and a short glide instead of Fyne's
+// small instant jumps.
+//
+// The glide is one frame-driven animation that chases a goal offset; each
+// wheel notch only moves the goal. (Restarting an animation per notch
+// stalls the page for a frame on every restart, so fast spins judder.)
+// ---------------------------------------------------------------------------
+
+const (
+	wheelFactor = 2.0                   // Fyne gives 25px per notch on Windows; Explorer moves ~50px
+	wheelTau    = 40 * time.Millisecond // glide time constant: ~95% of the way in 120ms
+)
+
+type wheelRelay struct {
+	widget.BaseWidget
+	target *container.Scroll
+
+	anim    *fyne.Animation
+	running bool
+	goal    float32
+	pos     float32 // unrounded position we last set
+	last    time.Time
+}
+
+func (w *wheelRelay) CreateRenderer() fyne.WidgetRenderer {
+	return widget.NewSimpleRenderer(canvas.NewRectangle(color.Transparent))
+}
+
+func (w *wheelRelay) maxY() float32 {
+	return w.target.Content.Size().Height - w.target.Size().Height
+}
+
+func (w *wheelRelay) Scrolled(ev *fyne.ScrollEvent) {
+	s := w.target
+	maxY := w.maxY()
+	if maxY <= 0 {
+		return
+	}
+	// Something else (scrollbar drag, keyboard, ScrollTo) moved the page:
+	// continue from where it is now.
+	if !w.running || s.Offset.Y != w.pos {
+		w.pos, w.goal = s.Offset.Y, s.Offset.Y
+	}
+	w.goal = min(max(w.goal-ev.Scrolled.DY*wheelFactor, 0), maxY)
+	if w.running {
+		return
+	}
+	w.running = true
+	w.last = time.Now()
+	if w.anim == nil {
+		w.anim = fyne.NewAnimation(time.Second, w.tick)
+		w.anim.RepeatCount = fyne.AnimationRepeatForever
+		w.anim.Curve = fyne.AnimationLinear
+	}
+	w.anim.Start()
+}
+
+func (w *wheelRelay) tick(float32) {
+	if !w.running {
+		return
+	}
+	s := w.target
+	if s.Offset.Y != w.pos { // moved by something else mid-glide: let it win
+		w.stop()
+		return
+	}
+	now := time.Now()
+	dt := now.Sub(w.last)
+	w.last = now
+	w.goal = min(max(w.goal, 0), max(w.maxY(), 0))
+
+	k := float32(1 - math.Exp(-float64(dt)/float64(wheelTau)))
+	w.pos += (w.goal - w.pos) * k
+	if d := w.goal - w.pos; d > -0.5 && d < 0.5 {
+		w.pos = w.goal
+	}
+	want := w.pos
+	s.ScrollToOffset(fyne.NewPos(s.Offset.X, want))
+	w.pos = s.Offset.Y
+	if w.pos == w.goal || w.pos != want { // arrived, or Fyne clamped it at an edge
+		w.stop()
+	}
+}
+
+func (w *wheelRelay) stop() {
+	w.running = false
+	w.anim.Stop()
+}
+
+// scrollPage wraps content in a vertical scroll with wheelRelay on top.
+func scrollPage(content fyne.CanvasObject) fyne.CanvasObject {
+	s := container.NewVScroll(content)
+	r := &wheelRelay{target: s}
+	r.ExtendBaseWidget(r)
+	return container.NewStack(s, r)
 }
 
 // ---------------------------------------------------------------------------

@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
@@ -18,6 +19,7 @@ import (
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
+	"wintp/internal/driveicon"
 	"wintp/internal/mount"
 	"wintp/internal/store"
 	"wintp/internal/util"
@@ -83,6 +85,7 @@ type MainWindow struct {
 	cacheSeg        *segmentedControl
 	cacheCaptionLbl *widget.Label
 	autoMountToggle *toggleSwitch
+	iconPicker      *iconPicker
 	autoReconToggle *toggleSwitch
 	testStatusLbl   *widget.Label
 	oauthStatusLbl  *widget.Label
@@ -104,6 +107,8 @@ type MainWindow struct {
 	providerFields map[string]*widget.Entry // key -> entry widget
 	fieldForm      *fyne.Container          // rebuilt per provider; rows of one or two paired fields
 	fieldFormWrap  *fyne.Container          // holds fieldForm
+
+	refreshQueued atomic.Bool
 
 	// right panel switcher
 	rightStack    *fyne.Container
@@ -134,9 +139,15 @@ func (mw *MainWindow) Show() {
 // dialog parent.
 func (mw *MainWindow) Window() fyne.Window { return mw.win }
 
-// Refresh re-loads the connection list and updates mount button. Safe from any goroutine.
+// Refresh re-loads the connection list and updates mount button. Safe from
+// any goroutine. Calls arriving while one is still queued are merged, so a
+// burst of status changes costs a single repaint.
 func (mw *MainWindow) Refresh() {
+	if !mw.refreshQueued.CompareAndSwap(false, true) {
+		return
+	}
 	fyne.Do(func() {
+		mw.refreshQueued.Store(false)
 		mw.phonePanel.Refresh()
 		mw.phoneRow.Update()
 		mw.syncPanel.Refresh()
@@ -427,6 +438,8 @@ func (mw *MainWindow) initFixedWidgets() {
 	)
 
 	mw.autoMountToggle = newToggleSwitch(false, nil)
+	mw.iconPicker = newIconPicker(func() (driveicon.Glyph, color.NRGBA) { return autoIcon(mw.providerDef) },
+		mw.ctrl.ImportIcon, func() fyne.Window { return mw.win })
 	mw.autoReconToggle = newToggleSwitch(false, nil)
 
 	mw.testStatusLbl = widget.NewLabel("")
@@ -479,7 +492,7 @@ func pageHeader(title, subtitle fyne.CanvasObject, trailing fyne.CanvasObject) f
 
 // pageBody wraps a panel's cards in a scrolling, padded column.
 func pageBody(cards ...fyne.CanvasObject) fyne.CanvasObject {
-	return container.NewVScroll(inset(22, 28, 28, 28, vbox(16, cards...)))
+	return scrollPage(inset(22, 28, 28, 28, vbox(16, cards...)))
 }
 
 // buildEditorShell builds the static editor chrome; the dynamic form area is in fieldFormWrap.
@@ -511,6 +524,7 @@ func (mw *MainWindow) buildEditorShell() fyne.CanvasObject {
 			field("Drive letter", mw.driveSelect),
 		),
 		field("VFS cache", vbox(8, mw.cacheSeg.CanvasObject(), unpadded(mw.cacheCaptionLbl))),
+		field("Drive icon", mw.iconPicker.root),
 		divider(),
 		settingsRow("Mount on startup", "Connect when wintp launches.", mw.autoMountToggle),
 		divider(),
@@ -627,7 +641,14 @@ func (mw *MainWindow) rebuildProviderFields(def *ProviderDef, existing map[strin
 		i++
 	}
 
+	if def.RcloneType == "sftp" {
+		if picker := mw.sshConfigPicker(); picker != nil {
+			rows = append([]fyne.CanvasObject{picker}, rows...)
+		}
+	}
+
 	mw.fieldForm = vbox(12, rows...)
+	mw.iconPicker.Refresh() // the automatic icon follows the provider
 	mw.fieldFormWrap.Objects = []fyne.CanvasObject{mw.fieldForm}
 	mw.fieldFormWrap.Refresh()
 
@@ -678,6 +699,7 @@ func (mw *MainWindow) showEditor(idx int) {
 				}
 			}
 		}
+		mw.iconPicker.Set(IconChoiceFrom(c.Config))
 		if def.IsOAuth {
 			if mw.ctrl.RcloneBin() != "" {
 				if mw.ctrl.OAuthAuthorized(c.ID) {
@@ -760,6 +782,7 @@ func (mw *MainWindow) showNewEditor() {
 		def = *fp[0]
 	}
 	mw.applyProviderSelection(&def, nil)
+	mw.iconPicker.Set(IconChoice{})
 	setText(mw.editorSubtitle, def.Name+"  →  "+mw.driveSelect.Selected+":")
 
 	mw.saveBtn.OnTapped = func() { mw.saveNew() }
@@ -872,6 +895,8 @@ func (mw *MainWindow) currentFormConn() *store.Connection {
 			}
 		}
 	}
+
+	mw.iconPicker.Get().WriteConfig(cfg)
 
 	rcloneType := ""
 	if def != nil {
@@ -1182,6 +1207,20 @@ func providerUIType(c *store.Connection) string {
 func providerForConn(c *store.Connection) *ProviderDef {
 	return FindProvider(providerUIType(c))
 }
+
+// ConnectionBadgeCode is the short provider code shown on c's sidebar badge.
+func ConnectionBadgeCode(c *store.Connection) string { return badgeFor(providerForConn(c)) }
+
+// ConnectionGroup is the provider group of c (e.g. "File Transfer"), or "".
+func ConnectionGroup(c *store.Connection) string {
+	if def := providerForConn(c); def != nil {
+		return def.Group
+	}
+	return ""
+}
+
+// BadgeColor is the colour of the sidebar badge showing code.
+func BadgeColor(code string) color.NRGBA { return badgeHue(code) }
 
 // providerDisplayName resolves the friendly provider name shown in the
 // connection's UI type (falling back to the raw rclone provider string).

@@ -215,8 +215,14 @@ func (c *coordinator) MountPhoneDrive(letter string, autoMount bool) error {
 	}
 	conn.Config[store.ConfigKeyUIType] = "webdav"
 	conn.Config[store.ConfigKeyThumbs] = "true"
-	if old, ok := c.store.Get(phoneDriveID); ok && old.Config[store.ConfigKeyThumbs] != "" {
-		conn.Config[store.ConfigKeyThumbs] = old.Config[store.ConfigKeyThumbs]
+	// Keep the user's per-drive preferences when the drive is re-created.
+	if old, ok := c.store.Get(phoneDriveID); ok {
+		for _, k := range []string{store.ConfigKeyThumbs, store.ConfigKeyIcon,
+			store.ConfigKeyIconColor, store.ConfigKeyIconFile} {
+			if v := old.Config[k]; v != "" {
+				conn.Config[k] = v
+			}
+		}
 	}
 	// rclone expects the webdav password obscured; plain text there makes every
 	// request fail with 401 (shown in Explorer as an I/O error).

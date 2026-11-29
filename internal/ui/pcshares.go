@@ -2,6 +2,7 @@ package ui
 
 import (
 	"path/filepath"
+	"strings"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
@@ -52,20 +53,16 @@ func pcSharesCard(ctrl PhoneController, win fyne.Window) fyne.CanvasObject {
 	rebuild()
 
 	add := widget.NewButtonWithIcon("Share a folder", theme.FolderNewIcon(), func() {
-		dialog.NewFolderOpen(func(u fyne.ListableURI, err error) {
-			if err != nil || u == nil {
-				return
-			}
-			p := filepath.FromSlash(u.Path())
+		pickFolder(win, "Choose a folder to share with your phone", "", func(p string) {
 			for _, s := range shares {
-				if s.Path == p {
+				if strings.EqualFold(s.Path, p) {
 					return
 				}
 			}
 			shares = append(shares, link.Share{Name: filepath.Base(p), Path: p})
 			save()
 			rebuild()
-		}, win).Show()
+		})
 	})
 
 	return card("PC folders on the phone",

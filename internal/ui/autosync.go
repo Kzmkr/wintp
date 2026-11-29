@@ -180,6 +180,7 @@ type syncPanel struct {
 
 	content fyne.CanvasObject
 	list    *fyne.Container
+	shown   string // what the cards currently show; see Refresh
 }
 
 func newSyncPanel(ctrl SyncController, win func() fyne.Window) *syncPanel {
@@ -212,13 +213,32 @@ func (p *syncPanel) changed() {
 	}
 }
 
-// Refresh rebuilds the job cards. Call on the UI thread.
+// Refresh rebuilds the job cards when anything they show changed. Call on
+// the UI thread. Rebuilding is skipped otherwise: it relayouts the whole
+// page, which would make it twitch while the user scrolls.
 func (p *syncPanel) Refresh() {
 	jobs := p.ctrl.SyncJobs()
 	conns := map[string]*store.Connection{}
 	for _, c := range p.ctrl.Connections() {
 		conns[c.ID] = c
 	}
+	var sig strings.Builder
+	for _, j := range jobs {
+		st := p.ctrl.SyncJobStatus(j.ID)
+		name := ""
+		if c := conns[j.ConnectionID]; c != nil {
+			name = c.Name + "|" + providerDisplayName(c)
+		}
+		fmt.Fprintf(&sig, "%+v|%d|%s|%s|%s|%s\n", *j, st.State, st.Message,
+			relTime(st.LastRun), relTime(st.NextRun), name)
+	}
+	if len(conns) == 0 {
+		sig.WriteString("noconns")
+	}
+	if sig.String() == p.shown && p.shown != "" {
+		return
+	}
+	p.shown = sig.String()
 
 	p.list.Objects = nil
 	if len(jobs) == 0 {
@@ -374,16 +394,12 @@ func (p *syncPanel) edit(j *store.SyncJob) {
 	localEntry.SetText(job.LocalPath)
 	localEntry.PlaceHolder = `C:\Users\you\Documents`
 	browse := widget.NewButtonWithIcon("", theme.FolderOpenIcon(), func() {
-		d := dialog.NewFolderOpen(func(u fyne.ListableURI, err error) {
-			if err != nil || u == nil {
-				return
-			}
-			localEntry.SetText(filepath.FromSlash(u.Path()))
+		pickFolder(p.win(), "Choose the folder to sync", localEntry.Text, func(path string) {
+			localEntry.SetText(path)
 			if strings.TrimSpace(nameEntry.Text) == "" {
-				nameEntry.SetText(filepath.Base(localEntry.Text))
+				nameEntry.SetText(filepath.Base(path))
 			}
-		}, p.win())
-		d.Show()
+		})
 	})
 
 	caption, captionObj := wrapText("")
@@ -481,7 +497,7 @@ func (p *syncPanel) edit(j *store.SyncJob) {
 
 	content := container.NewBorder(nil,
 		inset(16, 0, 0, 0, container.NewBorder(nil, nil, nil, hbox(8, cancel, save))),
-		nil, nil, container.NewVScroll(inset(4, 4, 0, 8, form)))
+		nil, nil, scrollPage(inset(4, 4, 0, 8, form)))
 	d = dialog.NewCustomWithoutButtons(title, content, p.win())
 	d.Resize(fyne.NewSize(600, 640))
 	d.Show()
